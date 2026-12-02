@@ -283,6 +283,7 @@ public class TransaksiServisController {
                 request.getCatatanInternal(), 
                 request.getCatatanPublik(), 
                 request.getResiPengiriman(), 
+                request.getNoNotaSupplier(),
                 currentUsername
         );
         

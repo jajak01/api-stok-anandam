@@ -149,7 +149,18 @@ public class TransaksiServisService {
         // 3. Validasi Transisi & Audit
         StatusServis statusLama = transaksi.getStatusTerkini();
         validateStatusTransition(statusLama, request.getStatusBaru());
-        
+
+        // 3a. Validasi bisnis: barang sudah dikirim klaim ke distributor -> wajib ada No. Nota Supplier
+        //    (nomor nota servis barang tersebut di distributor).
+        if (request.getStatusBaru() == StatusServis.KLAIM_SUDAH_DIKIRIM) {
+            boolean sudahTercatat = transaksi.getNoNotaSupplier() != null && !transaksi.getNoNotaSupplier().isBlank();
+            boolean dikirimSekarang = request.getNoNotaSupplier() != null && !request.getNoNotaSupplier().trim().isEmpty();
+            if (!sudahTercatat && !dikirimSekarang) {
+                throw new IllegalArgumentException(
+                        "No. Nota Supplier wajib diisi karena barang sudah dikirim klaim ke distributor.");
+            }
+        }
+
         auditTrailService.logChange("transaksi_servis", transaksiId.toString(),
                                     "status_terkini", statusLama.getValue(),
                                     request.getStatusBaru().getValue(), usernamePengubah);
@@ -181,6 +192,10 @@ public class TransaksiServisService {
         if (request.getBiayaFinal() != null) transaksi.setBiayaFinal(request.getBiayaFinal());
         if (request.getModalSparepart() != null) transaksi.setModalSparepart(request.getModalSparepart());
         if (request.getStatusBayar() != null) transaksi.setStatusBayar(request.getStatusBayar());
+        // No. Nota Supplier: nomor nota servis barang di distributor (diisi saat klaim dikirim)
+        if (request.getNoNotaSupplier() != null && !request.getNoNotaSupplier().trim().isEmpty()) {
+            transaksi.setNoNotaSupplier(request.getNoNotaSupplier().trim());
+        }
         if (request.getTglJatuhTempo() != null) transaksi.setTglJatuhTempo(request.getTglJatuhTempo());
         if (request.getTglDitangani() != null) {
             transaksi.setTglDitangani(request.getTglDitangani().atStartOfDay());
@@ -574,7 +589,7 @@ public class TransaksiServisService {
     }
 
     @Transactional
-    public KlaimDistributor updateStatusKlaimLogistik(UUID klaimId, StatusServis statusBaru, String catatanInternal, String catatanPublik, String nomorResiBaru, String usernameAdmin) {
+    public KlaimDistributor updateStatusKlaimLogistik(UUID klaimId, StatusServis statusBaru, String catatanInternal, String catatanPublik, String nomorResiBaru, String noNotaSupplier, String usernameAdmin) {
         // 1. Cari data Klaim Logistik
         KlaimDistributor klaim = klaimDistributorRepository.findById(klaimId)
                 .orElseThrow(() -> new ResourceNotFoundException("Data klaim distributor tidak ditemukan"));
@@ -585,7 +600,18 @@ public class TransaksiServisService {
         // 2. Ambil Transaksi Servis Terkait
         TransaksiServis transaksi = klaim.getTransaksi();
 
-        // 3. Logika Otomatisasi Tanggal Berdasarkan State Status
+        // 3. Validasi bisnis: barang sudah dikirim klaim ke distributor -> wajib ada No. Nota Supplier
+        //    (nomor nota servis barang tersebut di distributor).
+        if (statusBaru == StatusServis.KLAIM_SUDAH_DIKIRIM) {
+            boolean sudahTercatat = transaksi.getNoNotaSupplier() != null && !transaksi.getNoNotaSupplier().isBlank();
+            boolean dikirimSekarang = noNotaSupplier != null && !noNotaSupplier.trim().isEmpty();
+            if (!sudahTercatat && !dikirimSekarang) {
+                throw new IllegalArgumentException(
+                        "No. Nota Supplier wajib diisi karena barang sudah dikirim klaim ke distributor.");
+            }
+        }
+
+        // 3b. Logika Otomatisasi Tanggal Berdasarkan State Status
         if (statusBaru == StatusServis.KLAIM_DIKIRIM) {
             klaim.setTanggalKirim(java.time.LocalDateTime.now());
             if (nomorResiBaru != null) {
@@ -594,6 +620,11 @@ public class TransaksiServisService {
         } else if (statusBaru == StatusServis.KLAIM_SUDAH_DIAMBIL) {
             klaim.setTanggalKembali(java.time.LocalDateTime.now());
             // Setelah diambil dari distributor, barang otomatis bersiap untuk diserahkan ke user atau masuk pengetesan toko
+        }
+
+        // 3c. Simpan No. Nota Supplier jika dikirim pada request ini
+        if (noNotaSupplier != null && !noNotaSupplier.trim().isEmpty()) {
+            transaksi.setNoNotaSupplier(noNotaSupplier.trim());
         }
 
         // 4. Audit Log: Catat perubahan status klaim
